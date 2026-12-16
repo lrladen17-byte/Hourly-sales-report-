@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rangpur Outlet Employee Hourly Sales Report</title>
+<style>
+:root{--bg:#0d1426;--card:#151f38;--ink:#f5efe0;--brand:#d4af37;--gold:#d4af37;--line:#3a4566;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+header{background:linear-gradient(135deg,#0a1024,#1d2b52);color:#f3d77a;text-align:center;font-family:Georgia,serif;padding:18px 14px;border-bottom:5px solid var(--gold)}
+h1{margin:0;font-size:1.3rem}
+main{max-width:900px;margin:auto;padding:12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+h2{margin:0 0 10px;font-size:1.05rem}
+label{display:block;font-size:.85rem;margin-bottom:4px}
+input,select,button{font:inherit;padding:10px;border-radius:6px;border:1px solid var(--line);min-width:0;background:#0f1830;color:var(--ink)}
+button{background:linear-gradient(135deg,#f3d77a,#c69a2b);color:#0d1426;font-weight:700;border:0;cursor:pointer}
+button.alt{background:transparent;color:var(--brand);border:1px solid var(--brand)}
+.row{display:flex;gap:8px;margin-bottom:8px}
+.row>*{flex:1}
+.emp{display:grid;grid-template-columns:1fr 44px;gap:6px;margin-bottom:12px}
+.emp b{grid-column:1/-1;color:var(--gold)}
+.emp[hidden]{display:none}
+.emp b{overflow:hidden;text-overflow:ellipsis}
+.scroll{overflow-x:auto}
+canvas{display:block;width:100%;min-width:560px;height:auto}
+#msg{min-height:1.2em;color:var(--brand);font-size:.9rem}
+</style>
+</head>
+<body>
+<header><h1>Rangpur Outlet Employee Hourly Sales Report</h1><div id="clock"></div></header>
+<main>
+<section>
+  <h2>Employees</h2>
+  <div class="row"><input id="name" placeholder="Employee name"><button id="add" style="flex:0 0 90px">Add</button></div>
+</section>
+<section>
+  <h2>Hourly sales entry</h2>
+  <div class="row">
+    <div><label for="date">Date</label><input type="date" id="date" style="width:100%"></div>
+    <div><label for="hour">Sales hour</label><input type="text" id="hour" style="width:100%" autocomplete="off" placeholder="3:00 PM - 4:00 PM"></div>
+  </div>
+  <input id="find" placeholder="Type a name, e.g. N" autocomplete="off" style="width:100%;margin-bottom:12px">
+  <div id="list"></div>
+  <div class="row"><button id="save">Save this hour</button></div>
+  <div id="msg" role="status"></div>
+</section>
+<section>
+  <h2>Summary</h2>
+  <div class="row"><button id="hi">High to Low</button><button id="lo" class="alt">Low to High</button></div>
+  <div class="scroll"><canvas id="cv"></canvas></div>
+  <div class="row" style="margin-top:10px"><button id="dl">Download summary image</button><button id="reset" class="alt">Clear this date</button></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const KEY='rangpurHourly';
+let db={emps:[],days:{}};
+try{db=JSON.parse(localStorage.getItem(KEY))||db}catch(e){}
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){$('msg').textContent='Could not save on this device. Download the image before closing.'}};
+
+const h12=h=>((h%12)||12)+':00 '+(h%24<12?'AM':'PM');
+const slot=h=>h12(h)+' - '+h12(h+1);
+const now=new Date();
+const pad=n=>String(n).padStart(2,'0');
+$('date').value=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate());
+$('hour').value=slot(Math.min(23,Math.max(8,now.getHours()-1)));
+// older saved hours become text labels
+Object.values(db.days).forEach(d=>{d.sales=Object.fromEntries(Object.entries(d.sales).map(([k,v])=>[/^\d+$/.test(k)?slot(+k):k,v]))});
+// start of a typed slot in minutes, used for column order
+const start=t=>{const m=t.match(/(\d{1,2})(?:[:.](\d\d))?\s*([ap])?/i);if(!m)return 1e4;let h=+m[1];if(m[3])h=h%12+(/p/i.test(m[3])?12:0);else if(h<8)h+=12;return h*60+(+m[2]||0)};
+const fm=m=>((Math.floor(m/60)%12)||12)+':'+pad(m%60)+' '+(m%1440<720?'AM':'PM');
+let loaded=false;
+
+if(!db.seeded){db.emps=[...new Set(['Limon','Shimul','Tanvir','Nibir','Nirob','Nasim','Faria','Nowshin',...db.emps])];db.seeded=true;store()}
+const filter=()=>{const q=$('find').value.trim().toLowerCase();$('list').querySelectorAll('.emp').forEach(r=>r.hidden=!r.querySelector('b').textContent.toLowerCase().startsWith(q))};
+$('find').oninput=filter;
+$('find').onkeydown=e=>{if(e.key==='Enter')$('list').querySelector('.emp:not([hidden]) input')?.focus()};
+const day=()=>db.days[$('date').value]||{sales:{},saved:null};
+const money=n=>n.toLocaleString('en-IN');
+
+function renderList(){
+  $('save').textContent='Save this hour';delete $('save').dataset.armed;
+  const d=day(),h=$('hour').value.trim();loaded=false;
+  $('list').replaceChildren();
+  if(!db.emps.length){$('list').textContent='Add your employees above to start.';}
+  db.emps.forEach((n,i)=>{
+    const row=document.createElement('div');row.className='emp';
+    const b=document.createElement('b');b.textContent=n;
+    const v=(d.sales[h]||{})[n]||[];loaded=!!d.sales[h];
+    const [a]=['Amount'].map((t,j)=>{
+      const x=document.createElement('input');
+      x.type='number';x.min=0;x.placeholder=t;x.inputMode='numeric';x.value=v[j]??'';x.dataset.n=n;x.dataset.j=j;
+      return x;
+    });
+    const del=document.createElement('button');del.className='alt';del.textContent='✕';del.setAttribute('aria-label','Remove '+n);
+    del.onclick=()=>{if(del.textContent==='✕'){del.textContent='OK?';return}db.emps.splice(i,1);store();renderList();draw()};
+    a.onkeydown=e=>{if(e.key==='Enter'){$('find').value='';filter();$('find').focus()}};
+    row.append(b,a,del);$('list').append(row);
+  });
+  filter();
+}
+
+let order=1;
+const setOrder=o=>{order=o;$('hi').className=o>0?'':'alt';$('lo').className=o<0?'':'alt';draw()};
+$('hi').onclick=()=>setOrder(1);
+$('lo').onclick=()=>setOrder(-1);
+function draw(){
+  const d=day(),hours=Object.keys(d.sales).sort((a,b)=>start(a)-start(b));
+  // include removed employees who still have sales on this date
+  const names=[...new Set([...db.emps,...hours.flatMap(h=>Object.keys(d.sales[h]))])];
+  const role=n=>({limon:'SR.SA',faria:'SR.SA',tanvir:'POS'})[n.toLowerCase()]||'SA';
+  const widths=[50,180,130,...hours.map(()=>130),150,130];
+  const natural=widths.reduce((a,b)=>a+b,0);
+  const W=Math.max(800,natural+40),RH=54,top=150;
+  widths[1]+=W-40-natural;
+  const H=top+RH*(names.length+2)+50,S=3;
+  const c=$('cv'),x=c.getContext('2d');
+  c.width=W*S;c.height=H*S;x.scale(S,S);
+  const box=(px,py,w,h,f)=>{x.fillStyle=f;x.fillRect(px,py,w,h)};
+  const text=(t,px,py,size,color,bold,max)=>{x.font=(bold?'700 ':'400 ')+size+'px Arial';x.fillStyle=color;x.textAlign='center';x.textBaseline='middle';x.fillText(t,px,py,max)};
+  box(0,0,W,H,'#fbf8f0');box(0,0,W,100,'#0d1426');box(0,100,W,6,'#d4af37');x.strokeStyle='#d4af37';x.lineWidth=4;x.strokeRect(2,2,W-4,H-4);x.lineWidth=1;
+  text('Rangpur Outlet Employee Hourly Sales Report',W/2,38,26,'#f3d77a',true,W-30);
+  const dt=new Date($('date').value+'T00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
+  text('Date: '+dt,W/2,74,17,'#f5efe0');
+  const last=d.saved?'Submitted at: '+d.saved:'No report submitted yet';
+  text(last,W/2,128,18,'#0d1426',true,W-30);
+  const row=(cells,y,bg,color,bold)=>{
+    let px=20;
+    cells.forEach((v,i)=>{
+      const w=widths[i];box(px,y,w,RH,bg);x.strokeStyle='#d9c89a';x.strokeRect(px,y,w,RH);
+      if(v.c){text(v.t,px+w/2,y+RH/2-9,18,v.c,true,w-8);text(v.s,px+w/2,y+RH/2+13,13,v.c,false,w-8)}
+      else if(Array.isArray(v)){text(v[0],px+w/2,y+RH/2-(v[1]?9:0),16,color,bold,w-8);if(v[1])text(v[1],px+w/2,y+RH/2+13,13,color,false,w-8)}
+      else text(v,px+w/2,y+RH/2,i===1?23:18,color,bold||i===1,w-8);
+      px+=w;
+    });
+  };
+  row(['SL','Employee','Designation',...hours.map(h=>{const [a,...b]=h.split(/\s*(?:-|–|\bto\b)\s*/i);return [a,b.length?'to '+b.join(' '):'']}),'Total Amount',['Status','vs last hour']],top,'#1d2b52','#f3d77a',true);
+  const sum=list=>list.reduce((t,v)=>[t[0]+(v[0]||0)],[0]);
+  const cell=v=>v?money(v[0]||0):'-';
+  const total=n=>sum(hours.map(h=>d.sales[h][n]||[]))[0];
+  names.sort((a,b)=>(total(b)-total(a))*order);
+  // latest hour compared with the hour before it
+  const status=get=>{
+    if(hours.length<2)return '-';
+    const [a,b]=hours.slice(-2).map(get);
+    const s=(b>a?'+':'-')+money(Math.abs(b-a))+' Tk';
+    if(!a)return b?{t:'▲ New',c:'#137333',s}:'-';
+    const p=Math.round((b-a)/a*100);
+    return p>0?{t:'▲ '+p+'%',c:'#137333',s}:p<0?{t:'▼ '+-p+'%',c:'#b3261e',s}:'0%';
+  };
+  names.forEach((n,i)=>{
+    const t=sum(hours.map(h=>d.sales[h][n]||[]));
+    row([i+1,n,role(n),...hours.map(h=>cell(d.sales[h][n])),money(t[0]),status(h=>(d.sales[h][n]||[])[0]||0)],top+RH*(i+1),i%2?'#f3ecda':'#fff','#0d1426',false);
+  });
+  const all=sum(hours.flatMap(h=>Object.values(d.sales[h])));
+  row(['','Grand Total','',...hours.map(h=>cell(sum(Object.values(d.sales[h])))),money(all[0]),status(h=>sum(Object.values(d.sales[h]))[0])],top+RH*(names.length+1),'#d4af37','#0d1426',true);
+  x.font='italic 15px Arial';x.fillStyle='#7a7f8c';x.textAlign='right';x.fillText('Report prepared by Laden',W-22,H-24);
+  c.style.minWidth=Math.min(W,natural)*0.7+'px';
+}
+
+$('add').onclick=()=>{
+  const n=$('name').value.trim();
+  if(!n||db.emps.includes(n)){$('msg').textContent='Enter a new, unique name.';return}
+  db.emps.push(n);$('name').value='';store();renderList();draw();
+};
+$('save').onclick=()=>{
+  const h=$('hour').value.trim(),entry={};
+  if(!h){$('msg').textContent='Write the sales time first.';return}
+  $('list').querySelectorAll('input').forEach(i=>{
+    if(i.value!=='')(entry[i.dataset.n]??=[0,0])[i.dataset.j]=Math.max(0,+i.value);
+  });
+  if(!Object.keys(entry).length){$('msg').textContent='Enter at least one amount.';return}
+  const d=db.days[$('date').value]??={sales:{},saved:null};
+  const sb=$('save');
+  if(d.sales[h]&&sb.dataset.armed!==h){sb.dataset.armed=h;sb.textContent='This hour is already saved. Tap again to replace it';return}
+  sb.textContent='Save this hour';delete sb.dataset.armed;
+  d.sales[h]=entry;
+  d.saved=new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+  $('msg').textContent='Saved '+h+'.';
+  store();draw();
+  const m=start(h)+60;
+  if(m<1440){$('hour').value=fm(m)+' - '+fm(m+60);$('find').value='';renderList()}
+};
+$('dl').onclick=()=>window.Android?Android.toast(Android.saveImage($('cv').toDataURL('image/png'),'Rangpur_Hourly_Sales_'+$('date').value+'_'+Date.now()+'.png')):$('cv').toBlob(b=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);
+  a.download='Rangpur_Hourly_Sales_'+$('date').value+'.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+},'image/png');
+$('reset').onclick=()=>{
+  const b=$('reset');
+  if(b.textContent!=='Tap again to clear'){b.textContent='Tap again to clear';setTimeout(()=>b.textContent='Clear this date',3000);return}
+  delete db.days[$('date').value];b.textContent='Clear this date';store();renderList();draw();
+};
+$('date').onchange=()=>{renderList();draw()};
+$('hour').onchange=()=>{$('save').textContent='Save this hour';delete $('save').dataset.armed;if(loaded||day().sales[$('hour').value.trim()])renderList()};
+const tick=()=>$('clock').textContent=new Date().toLocaleString('en-GB',{dateStyle:'full',timeStyle:'short'});
+tick();setInterval(tick,30000);
+renderList();draw();
+</script>
+</body>
+</html>

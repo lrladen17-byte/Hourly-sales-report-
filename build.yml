@@ -1,0 +1,27 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Arrange project files
+        run: |
+          mkdir -p src/main/java/com/rangpur/report src/main/assets
+          cp AndroidManifest.xml src/main/
+          cp MainActivity.java src/main/java/com/rangpur/report/
+          cp index.html src/main/assets/
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RangpurReport-APK
+          path: build/outputs/apk/debug/*.apk
